@@ -1,0 +1,8 @@
+{
+  "agent_version": "v1",
+  "task": "What is 2+2?",
+  "steps": [
+    {"idx": 0, "type": "llm_call", "input": {"prompt": "What is 2+2?"}, "output": {"text": "4"}, "tool_name": null},
+    {"idx": 1, "type": "final", "input": {}, "output": {"answer": "4"}, "tool_name": null}
+  ]
+}
