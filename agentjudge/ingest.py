@@ -11,7 +11,7 @@ from agentjudge.models import Run, Step
 from agentjudge.schemas import TraceFile
 
 
-def ingest_trace_file(path: str | Path, db_url: Optional[str] = None) -> Run:
+def ingest_trace_file(path: str | Path, db_url: Optional[str] = None, status: str = "complete") -> Run:
     """Read a JSON file matching TraceFile schema, persist Run + Steps, return Run."""
     path = Path(path)
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -24,7 +24,7 @@ def ingest_trace_file(path: str | Path, db_url: Optional[str] = None) -> Run:
     SQLModel.metadata.create_all(engine)
 
     with Session(engine) as session:
-        run = Run(agent_version=trace.agent_version, task=trace.task)
+        run = Run(agent_version=trace.agent_version, task=trace.task, status=status)
         session.add(run)
         session.flush()  # populate run.id before creating steps
 

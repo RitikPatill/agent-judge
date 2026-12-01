@@ -10,7 +10,7 @@ You point it at an agent run (live via SDK decorator or batch via JSON trace), d
 
 ## Status
 
-**M2 shipped.** Data model, ingestion API, and CLI ingest command are functional.
+**M3 shipped.** `@trace` decorator + sample ReAct agent functional.
 
 What works right now:
 
@@ -21,10 +21,14 @@ What works right now:
 - `agentjudge/database.py` — SQLite engine factory (lru-cached, StaticPool for in-memory), `create_db_and_tables`, `get_session`
 - `agentjudge/schemas.py` — Pydantic request/response models: `RunCreate`, `StepIn`, `TraceFile`
 - `agentjudge/api.py` — FastAPI app: `POST /runs`, `POST /runs/{id}/steps`, `GET /runs`, `GET /runs/{id}`
-- `agentjudge/ingest.py` — `ingest_trace_file(path)` for batch JSON trace ingestion
+- `agentjudge/ingest.py` — `ingest_trace_file(path, status=)` for batch JSON trace ingestion
 - `agentjudge/cli.py` — `agentjudge ingest <trace.json>` and `agentjudge runs` commands
+- `agentjudge/trace.py` — `Tracer` class and `@trace` decorator; saves JSON trace + ingests to SQLite on exit (even on exception)
+- `agentjudge/samples/research_agent.py` — ReAct agent using Anthropic SDK with `web_search` stub + `calculator` tools
+- `agentjudge/samples/generate_traces.py` — seeds the demo DB with 5 canned task traces
 - `tests/test_api.py` — 5 endpoint tests with in-memory SQLite
 - `tests/test_ingest.py` — 3 ingestor tests (happy path, step count, type coercion)
+- `tests/test_trace.py` — 4 tracer tests (accumulation, save, decorator injection, DB round-trip)
 - `LICENSE` — MIT
 - `.gitignore` — standard Python ignore rules
 
@@ -32,6 +36,12 @@ What works right now:
 
 ```bash
 pip install -e ".[dev]"
+
+# Run sample agent (requires ANTHROPIC_API_KEY)
+python -m agentjudge.samples.research_agent --task "What is 15% of 847?"
+
+# Generate demo traces for 5 canned tasks
+python -m agentjudge.samples.generate_traces
 
 # Start the API server
 uvicorn agentjudge.api:app --reload
@@ -83,9 +93,9 @@ make test
 |-----------|-------------|
 | M1 ✓ | Scaffold + README: repo skeleton, pyproject.toml, Makefile, pre-commit |
 | M2 ✓ | Data model + ingestion API: SQLModel schemas, FastAPI endpoints, CLI ingest |
-| M3 | Trace ingestion: `@trace` decorator + FastAPI ingest endpoint |
+| M3 ✓ | `@trace` decorator + sample ReAct agent seeding demo traces |
 | M4 | Rubric DSL: YAML rubric format, parser, validation |
 | M5 | Judge runner: Claude-as-judge with structured output, scoring logic |
 | M6 | CLI: `agentjudge check` CI gate, `agentjudge run` commands |
 | M7 | Streamlit dashboard: runs list, step timeline, rationale panel, A/B diff |
-| M8 | Sample agent: ReAct agent demo generating real traces end-to-end |
+| M8 | End-to-end integration: wire sample agent traces through rubric judge into dashboard A/B diff |
