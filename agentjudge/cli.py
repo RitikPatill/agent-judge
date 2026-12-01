@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Optional
 
 import typer
 
@@ -16,6 +17,45 @@ def ingest(trace: Path = typer.Argument(..., help="Path to JSON trace file")):
     create_db_and_tables()
     run = ingest_trace_file(trace)
     typer.echo(f"Ingested run {run.id} ({run.agent_version}) — task: {run.task}")
+
+
+@app.command()
+def judge(
+    run_id: str = typer.Argument(..., help="Run ID to evaluate"),
+    rubric: Optional[Path] = typer.Option(None, help="Path to rubric YAML (default: bundled default.yaml)"),
+    model: str = typer.Option("claude-opus-4-6", help="Judge model"),
+):
+    """Score a run against a rubric using LLM-as-judge."""
+    from sqlmodel import Session
+
+    from agentjudge.database import create_db_and_tables, get_engine
+    from agentjudge.judge import judge_run
+    from agentjudge.rubric import _default_rubric_path, load_rubric
+
+    create_db_and_tables()
+    rubric_path = rubric if rubric is not None else _default_rubric_path()
+    spec = load_rubric(rubric_path)
+
+    typer.echo(f"Judging run {run_id} with rubric '{spec.name}' using {model}...")
+
+    with Session(get_engine()) as session:
+        scores = judge_run(run_id=run_id, rubric=spec, session=session, model=model)
+
+    # Print result table
+    typer.echo(f"\n{'Criterion':<20} {'Weight':>6}  {'Score':>5}  Rationale")
+    typer.echo("-" * 80)
+    for score in scores:
+        criterion = next((c for c in spec.criteria if c.name == score.criterion), None)
+        weight = criterion.weight if criterion else 0.0
+        rationale_preview = score.rationale[:80].replace("\n", " ")
+        typer.echo(f"{score.criterion:<20} {weight:>6.2f}  {score.score:>5.1f}  {rationale_preview}")
+
+    weighted = sum(
+        s.score * next((c.weight for c in spec.criteria if c.name == s.criterion), 0.0)
+        for s in scores
+    )
+    max_score = 5.0 if spec.scale == "1-5" else 1.0
+    typer.echo(f"\nWeighted score: {weighted:.2f} / {max_score:.1f}")
 
 
 @app.command()
