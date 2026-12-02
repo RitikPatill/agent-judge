@@ -81,6 +81,52 @@ def load_rubric(path: Path) -> RubricSpec:
     return RubricSpec(name=data["name"], scale=scale, criteria=criteria)
 
 
+def validate_rubric_yaml(yaml_str: str) -> tuple[bool, str]:
+    """Parse and validate a YAML string without touching the filesystem.
+
+    Returns (True, "Valid rubric: <name> with N criteria") or (False, error message).
+    """
+    try:
+        data = yaml.safe_load(yaml_str)
+    except yaml.YAMLError as exc:
+        return False, f"YAML parse error: {exc}"
+
+    if not isinstance(data, dict):
+        return False, "YAML must be a mapping at the top level"
+
+    for field in ("name", "scale", "criteria"):
+        if field not in data:
+            return False, f"Rubric YAML missing required field: '{field}'"
+
+    scale = data["scale"]
+    if scale not in VALID_SCALES:
+        return False, f"Invalid scale '{scale}'. Must be one of: {', '.join(sorted(VALID_SCALES))}"
+
+    raw_criteria = data["criteria"]
+    if not raw_criteria:
+        return False, "Rubric must have at least one criterion"
+
+    criteria = []
+    for c in raw_criteria:
+        for field in ("name", "weight", "description"):
+            if field not in c:
+                return False, f"Criterion missing required field: '{field}'"
+        try:
+            criteria.append(float(c["weight"]))
+        except (TypeError, ValueError):
+            return False, f"Criterion weight must be a number, got: {c['weight']!r}"
+
+    total = sum(criteria)
+    if abs(total - 1.0) > 0.01:
+        return False, (
+            f"Criterion weights must sum to 1.0 (got {total:.4f}). "
+            "Adjust your weights so they add up to 1.0."
+        )
+
+    n = len(raw_criteria)
+    return True, f"Valid rubric: {data['name']} with {n} {'criterion' if n == 1 else 'criteria'}"
+
+
 def save_rubric_to_db(spec: RubricSpec, session: Session) -> Rubric:
     """Serialise spec.criteria to JSON, upsert by name, return the Rubric ORM row."""
     criteria_dicts = [
