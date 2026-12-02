@@ -59,6 +59,19 @@ def judge(
 
 
 @app.command()
+def dashboard(port: int = typer.Option(8501, help="Streamlit port")) -> None:
+    """Launch the Streamlit dashboard."""
+    import subprocess
+    import sys
+
+    dashboard_path = Path(__file__).parent / "dashboard" / "app.py"
+    subprocess.run(
+        [sys.executable, "-m", "streamlit", "run", str(dashboard_path), "--server.port", str(port)],
+        check=True,
+    )
+
+
+@app.command()
 def runs():
     """List all runs in the local DB."""
     from sqlmodel import Session, select
