@@ -10,6 +10,34 @@ def list_runs(session: Session) -> list[Run]:
     return list(session.exec(select(Run)).all())
 
 
+def get_distinct_versions(session: Session) -> list[str]:
+    """Return sorted list of distinct agent_version strings across all Run rows."""
+    runs = session.exec(select(Run)).all()
+    versions = sorted({r.agent_version for r in runs})
+    return versions
+
+
+def get_latest_scored_run_id(session: Session, version: str) -> str | None:
+    """Return the run_id of the most recently started Run for `version` that has
+    at least one run-level Score (step_id IS NULL). Returns None if none exist."""
+    runs = list(
+        session.exec(
+            select(Run).where(Run.agent_version == version).order_by(Run.started_at.desc())
+        ).all()
+    )
+    for run in runs:
+        scores = get_scores_for_run(session, run.id)
+        if scores:
+            return run.id
+    return None
+
+
+def get_criterion_scores(session: Session, run_id: str) -> dict[str, float]:
+    """Return {criterion: score} for all run-level Scores on `run_id`."""
+    scores = get_scores_for_run(session, run_id)
+    return {s.criterion: s.score for s in scores}
+
+
 def get_run(session: Session, run_id: str) -> Run | None:
     return session.get(Run, run_id)
 

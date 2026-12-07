@@ -1,0 +1,66 @@
+# docs/ci-example.yml — illustrative only; copy to .github/workflows/eval.yml to enable.
+#
+# NOTE: research_agent.py accepts --agent-version to label each run.
+# The workflow runs the agent twice (once per version), judges both runs,
+# then calls `agentjudge check` which exits 1 if v2 regresses below --min-score.
+#
+# Prerequisites:
+#   - Add ANTHROPIC_API_KEY as a repository secret in Settings → Secrets.
+#   - Ensure the agentjudge package is installable via `pip install -e ".[dev]"`.
+
+name: Agent Eval Gate
+
+on: [push, pull_request]
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Install the package and dev dependencies (pytest, etc.)
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      # Run the sample ReAct agent for the baseline version (v1).
+      # The trace is saved to ./traces/ and ingested into the local SQLite DB.
+      - name: Run agent v1
+        run: >
+          python -m agentjudge.samples.research_agent
+          --task "What is the GDP of Germany in 2024?"
+          --agent-version v1
+
+      # Run the agent again for the candidate version (v2).
+      # In a real workflow you would check out a different branch or swap the
+      # system prompt before this step to produce a meaningfully different run.
+      - name: Run agent v2
+        run: >
+          python -m agentjudge.samples.research_agent
+          --task "What is the GDP of Germany in 2024?"
+          --agent-version v2
+
+      # Score the most-recent v1 run with the default rubric.
+      # `agentjudge runs` lists all runs; grep + awk extract the run ID.
+      - name: Judge v1
+        run: >
+          agentjudge judge
+          $(agentjudge runs | grep v1 | head -1 | awk '{print $1}')
+
+      # Score the most-recent v2 run.
+      - name: Judge v2
+        run: >
+          agentjudge judge
+          $(agentjudge runs | grep v2 | head -1 | awk '{print $1}')
+
+      # Regression gate — compares the latest scored run for each version.
+      # Exits with code 1 (failing the CI step) if v2 normalized weighted
+      # score drops below 0.8 (i.e., 80 % of the maximum possible score).
+      - name: Regression gate
+        run: agentjudge check --baseline v1 --candidate v2 --min-score 0.8
