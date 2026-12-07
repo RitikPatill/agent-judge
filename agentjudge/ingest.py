@@ -6,7 +6,7 @@ from typing import Optional
 
 from sqlmodel import Session
 
-from agentjudge.database import _make_engine, create_db_and_tables, get_engine
+from agentjudge.database import _make_engine, get_engine
 from agentjudge.models import Run, Step
 from agentjudge.schemas import TraceFile
 

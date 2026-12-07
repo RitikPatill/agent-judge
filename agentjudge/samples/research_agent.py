@@ -8,7 +8,7 @@ from __future__ import annotations
 import anthropic
 import typer
 
-from agentjudge.trace import Tracer, trace
+from agentjudge.trace import Tracer
 
 # ---------------------------------------------------------------------------
 # Tool stubs
