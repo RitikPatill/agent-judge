@@ -80,14 +80,17 @@ def _serialise(obj) -> list[dict]:
 client = anthropic.Anthropic()
 
 
-@trace(agent_version="v1")
-def run_agent(task: str, tracer: Tracer) -> str:
+def _run_agent_impl(task: str, tracer: Tracer, system_prompt: str = "") -> str:
+    """Core ReAct loop. Receives an already-constructed Tracer."""
+    from anthropic import NOT_GIVEN
+
     messages = [{"role": "user", "content": task}]
 
     for _ in range(10):
         response = client.messages.create(
             model="claude-haiku-4-5-20251001",
             max_tokens=1024,
+            system=system_prompt if system_prompt else NOT_GIVEN,
             tools=TOOLS,
             messages=messages,
         )
@@ -139,6 +142,23 @@ def run_agent(task: str, tracer: Tracer) -> str:
     return "Max iterations reached without a final answer."
 
 
+def run_agent(task: str, _agent_version: str = "v1", system_prompt: str = "") -> str:
+    """Run the ReAct agent, save + ingest the trace, and return the answer."""
+    from agentjudge.ingest import ingest_trace_file
+
+    tracer = Tracer(agent_version=_agent_version, task=task)
+    _raised = False
+    try:
+        result = _run_agent_impl(task, tracer, system_prompt=system_prompt)
+    except Exception:
+        _raised = True
+        raise
+    finally:
+        path = tracer.save()
+        ingest_trace_file(path, status="error" if _raised else "complete")
+    return result
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -147,8 +167,12 @@ app = typer.Typer()
 
 
 @app.command()
-def main(task: str = typer.Option(..., "--task")):
-    result = run_agent(task)
+def main(
+    task: str = typer.Option(..., "--task"),
+    agent_version: str = typer.Option("v1", "--agent-version"),
+    system_prompt: str = typer.Option("", "--system-prompt", help="Optional system prompt override"),
+):
+    result = run_agent(task, _agent_version=agent_version, system_prompt=system_prompt)
     typer.echo(result)
 
 

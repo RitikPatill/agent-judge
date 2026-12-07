@@ -9,6 +9,85 @@ app = typer.Typer(help="AgentJudge — LLM agent evaluation harness")
 
 
 @app.command()
+def check(
+    baseline: str = typer.Option(..., "--baseline", help="Baseline agent_version"),
+    candidate: str = typer.Option(..., "--candidate", help="Candidate agent_version"),
+    min_score: float = typer.Option(
+        0.8,
+        "--min-score",
+        help="Minimum normalized score (0–1). Normalized = weighted_sum / 5.0 for 1-5 rubrics.",
+    ),
+    rubric: Optional[Path] = typer.Option(None, "--rubric", help="Path to rubric YAML"),
+) -> None:
+    """CI regression gate: exit 1 if candidate normalized score < --min-score."""
+    from sqlmodel import Session
+
+    from agentjudge.dashboard.queries import (
+        compute_weighted_score,
+        get_criterion_scores,
+        get_latest_scored_run_id,
+    )
+    from agentjudge.database import create_db_and_tables, get_engine
+    from agentjudge.rubric import _default_rubric_path, load_rubric
+
+    create_db_and_tables()
+    rubric_path = rubric if rubric is not None else _default_rubric_path()
+    spec = load_rubric(rubric_path)
+
+    with Session(get_engine()) as session:
+        baseline_run_id = get_latest_scored_run_id(session, baseline)
+        candidate_run_id = get_latest_scored_run_id(session, candidate)
+
+        if baseline_run_id is None:
+            typer.echo(f"ERROR: No scored runs found for baseline version '{baseline}'.", err=True)
+            raise typer.Exit(code=1)
+        if candidate_run_id is None:
+            typer.echo(f"ERROR: No scored runs found for candidate version '{candidate}'.", err=True)
+            raise typer.Exit(code=1)
+
+        baseline_criterion = get_criterion_scores(session, baseline_run_id)
+        candidate_criterion = get_criterion_scores(session, candidate_run_id)
+
+        from agentjudge.models import Score
+
+        baseline_score_objs = [
+            Score(run_id=baseline_run_id, criterion=k, score=v, rationale="", judge_model="")
+            for k, v in baseline_criterion.items()
+        ]
+        candidate_score_objs = [
+            Score(run_id=candidate_run_id, criterion=k, score=v, rationale="", judge_model="")
+            for k, v in candidate_criterion.items()
+        ]
+
+    all_criteria = sorted(set(baseline_criterion) | set(candidate_criterion))
+
+    # Print comparison table
+    typer.echo(f"\n{'Criterion':<20} {'Baseline':>8} {'Candidate':>9} {'Delta':>7}  Status")
+    typer.echo("-" * 60)
+    for criterion in all_criteria:
+        b = baseline_criterion.get(criterion, 0.0)
+        c = candidate_criterion.get(criterion, 0.0)
+        delta = c - b
+        status = "REGRESSED" if delta < 0 else "OK"
+        typer.echo(f"{criterion:<20} {b:>8.2f} {c:>9.2f} {delta:>+7.2f}  {status}")
+
+    max_score = 5.0 if spec.scale == "1-5" else 1.0
+    baseline_weighted = compute_weighted_score(baseline_score_objs, spec)
+    candidate_weighted = compute_weighted_score(candidate_score_objs, spec)
+    baseline_norm = baseline_weighted / max_score
+    candidate_norm = candidate_weighted / max_score
+
+    typer.echo(f"\nBaseline  weighted score: {baseline_norm:.3f} (raw {baseline_weighted:.2f} / {max_score:.1f})")
+    typer.echo(f"Candidate weighted score: {candidate_norm:.3f} (raw {candidate_weighted:.2f} / {max_score:.1f})")
+
+    if candidate_norm < min_score:
+        typer.echo(f"\nFAILED: candidate score {candidate_norm:.3f} < min-score {min_score}")
+        raise typer.Exit(code=1)
+
+    typer.echo("\nPASSED")
+
+
+@app.command()
 def ingest(trace: Path = typer.Argument(..., help="Path to JSON trace file")):
     """Ingest a JSON trace file into the local DB."""
     from agentjudge.database import create_db_and_tables
