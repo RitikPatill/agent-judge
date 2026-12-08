@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import json
 import random
-from typing import Optional
-
 import anthropic
 from sqlmodel import Session, select
 
@@ -62,16 +60,6 @@ def _build_messages(
     criterion: Criterion,
 ) -> list[dict]:
     """Build the messages list for the Anthropic API call."""
-    system = (
-        "You are an impartial evaluator of LLM agent trajectories. "
-        "Your job is to score an agent's run against a specific criterion. "
-        "Important instructions:\n"
-        "1. Write your rationale BEFORE assigning a score.\n"
-        "2. Do not let step order bias your verdict — evaluate the overall quality.\n"
-        "3. Be specific and reference concrete evidence from the trace.\n"
-        "4. Use the record_score tool to submit your evaluation."
-    )
-
     criterion_prompt = criterion.prompt or (
         f"Criterion: {criterion.name}\n"
         f"Description: {criterion.description}\n"

@@ -1,128 +1,85 @@
 # AgentJudge
 
-**LLM agent evaluation harness — rubric-driven, local-first.**
+> Local eval harness that ingests agent traces, scores them against YAML rubrics via LLM-as-judge, and diffs agent versions in a web dashboard.
 
-## Why it exists
+<!-- TODO: replace with a 5-10 second demo gif. Record with ScreenToGif on
+     Windows or peek on macOS. Save to docs/demo.gif and update path here. -->
+![demo](docs/demo.gif)
 
-Most agent projects in 2026 are expensive loops with no measurement discipline. Teams ship, something degrades, nobody notices until a user complains. AgentJudge is the smallest useful answer to *"how do you know your agent got better?"* — a rubric engine, a judge, a dashboard, and a regression gate you can wire into CI.
+## What it is
 
-You point it at an agent run (live via SDK decorator or batch via JSON trace), define a YAML rubric of weighted criteria, and it uses an LLM-as-judge to score each step and the overall trajectory. A Streamlit dashboard shows runs, per-step score timelines, failure drill-downs, and version-vs-version regression diffs.
+AgentJudge is a local-first evaluation harness for LLM agents. You point it at an agent run — either
+live via a `@trace` decorator or in batch via a JSON trace file — define a YAML rubric of weighted
+criteria, and it uses Claude as an LLM-judge to score each step and the overall trajectory. Each
+criterion is scored in its own API call so scores never bleed across criteria, and structured output
+enforcement means you never get a malformed result.
 
-## Demo
+A Streamlit dashboard shows all runs, per-step score timelines, judge rationale panels, and a
+side-by-side version-compare view. A `agentjudge check` CLI command exits non-zero when a candidate
+version regresses below a threshold, making it a drop-in CI regression gate.
 
-![Dashboard](docs/screenshot.png)
-<!-- TODO: replace docs/screenshot.png with a real dashboard capture -->
-
-![End-to-end demo](docs/demo.gif)
-<!-- TODO: replace docs/demo.gif with a real asciinema or screen recording -->
-
-## Status
-
-**M7 shipped.** End-to-end demo script + placeholder dashboard assets.
-
-What works right now:
-
-- `pyproject.toml` — package metadata, entry-point `agentjudge`, optional `[dev]` extras (pytest, ruff, black, pre-commit); `streamlit>=1.35` in core dependencies
-- `Makefile` — `make test`, `make lint`, `make fmt` targets
-- `.pre-commit-config.yaml` — ruff + black hooks run on every commit
-- `agentjudge/models.py` — SQLModel table classes: `Run`, `Step`, `Rubric`, `Score`
-- `agentjudge/database.py` — SQLite engine factory (lru-cached, StaticPool for in-memory), `create_db_and_tables`, `get_session`
-- `agentjudge/schemas.py` — Pydantic request/response models: `RunCreate`, `StepIn`, `TraceFile`
-- `agentjudge/api.py` — FastAPI app: `POST /runs`, `POST /runs/{id}/steps`, `GET /runs`, `GET /runs/{id}`
-- `agentjudge/ingest.py` — `ingest_trace_file(path, status=)` for batch JSON trace ingestion
-- `agentjudge/cli.py` — `agentjudge ingest <trace.json>`, `agentjudge runs`, `agentjudge judge <run_id>`, `agentjudge check --baseline --candidate --min-score` commands
-- `agentjudge/trace.py` — `Tracer` class and `@trace` decorator; saves JSON trace + ingests to SQLite on exit (even on exception)
-- `agentjudge/rubric.py` — `RubricSpec`/`Criterion` dataclasses, `load_rubric(path)` loader with validation, `save_rubric_to_db`, `validate_rubric_yaml` for in-browser validation
-- `agentjudge/rubrics/default.yaml` — default rubric: correctness (0.4), tool_selection (0.3), efficiency (0.2), faithfulness (0.1)
-- `agentjudge/judge.py` — `judge_run(run_id, rubric, session)` calls Claude via tool use for guaranteed structured output, persists `Score` rows; `shuffle_ab` for positional-bias mitigation
-- `agentjudge/samples/research_agent.py` — ReAct agent using Anthropic SDK with `web_search` stub + `calculator` tools; `--agent-version` flag for version labelling
-- `agentjudge/samples/generate_traces.py` — seeds the demo DB with 5 canned task traces
-- `agentjudge/samples/run_demo.py` — end-to-end demo driver: runs agent v1+v2, judges both, prints regression check
-- `agentjudge/dashboard/queries.py` — read-only DB helpers: `list_runs`, `get_run`, `get_steps`, `get_scores_for_run`, `compute_weighted_score`, `get_distinct_versions`, `get_latest_scored_run_id`, `get_criterion_scores`
-- `agentjudge/dashboard/app.py` — four-page Streamlit app:
-  - **Runs** — filterable list (task search, status selector); click View to open detail
-  - **Run Detail** — header metrics, step timeline with tool-call expanders (JSON input/output), score cards per criterion, rationale popovers, weighted overall score, one-click Judge Now button
-  - **Rubric Editor** — YAML text area pre-loaded with the default rubric, Validate button with inline pass/fail feedback
-  - **Compare** — pick baseline and candidate version from dropdowns; per-criterion delta table with regressed rows highlighted red; overall weighted score metrics
-- `docs/ci-example.yml` — annotated GitHub Actions workflow showing the eval gate wired into CI (copy to `.github/workflows/eval.yml` to enable)
-- `docs/screenshot.png` — dashboard screenshot placeholder (replace with real capture)
-- `docs/demo.gif` — demo GIF placeholder (replace with real recording)
-- `record_demo.sh` — one-command demo: runs agent v1+v2, judges both, checks regression, prints dashboard launch hint
-- `tests/test_api.py` — 5 endpoint tests with in-memory SQLite
-- `tests/test_ingest.py` — 3 ingestor tests (happy path, step count, type coercion)
-- `tests/test_trace.py` — 4 tracer tests (accumulation, save, decorator injection, DB round-trip)
-- `tests/test_rubric.py` — 5 rubric tests (load, weight sum, bad weights, bad scale, DB round-trip)
-- `tests/test_judge.py` — 4 judge tests (4 scores returned, DB persistence, pass_fail clamping, shuffle_ab)
-- `tests/test_dashboard_queries.py` — 8 dashboard query tests (list runs, step ordering, run-level score filtering, weighted score math, rubric YAML validation)
-- `tests/test_check.py` — 7 CI-gate tests (distinct versions, scored-run lookup, criterion scores, check pass, check fail below threshold, check fail missing version)
-- `tests/test_demo.py` — 3 M7 smoke tests (check passes with seeded data, regression detected, placeholder assets exist)
-- `LICENSE` — MIT
-- `.gitignore` — standard Python ignore rules
-
-### Try it
+## Quickstart
 
 ```bash
+git clone https://github.com/RitikPatill/agent-judge.git
+cd agent-judge
 pip install -e ".[dev]"
-
-# Full end-to-end demo (requires ANTHROPIC_API_KEY)
-bash record_demo.sh
-
-# Or step by step:
-# Run sample agent (requires ANTHROPIC_API_KEY)
-python -m agentjudge.samples.research_agent --task "What is 15% of 847?"
-python -m agentjudge.samples.research_agent --task "What is 15% of 847?" --agent-version v2
-
-# Generate demo traces for 5 canned tasks
-python -m agentjudge.samples.generate_traces
-
-# Start the API server
-uvicorn agentjudge.api:app --reload
-
-# Or use the CLI to ingest a trace file and judge it
-agentjudge ingest tests/fixtures/sample_trace.json
-agentjudge runs
-agentjudge judge <run_id>                     # uses default rubric
-agentjudge judge <run_id> --rubric my.yaml    # custom rubric
-
-# CI regression gate — exits 1 if v2 normalized score < 0.8
-agentjudge check --baseline v1 --candidate v2 --min-score 0.8
-
-# Start the Streamlit dashboard (includes Compare page for A/B diff)
-streamlit run agentjudge/dashboard/app.py
+export ANTHROPIC_API_KEY=sk-...
+python -m agentjudge.samples.run_demo   # seeds two traced runs (v1 + v2) and judges them
+agentjudge dashboard                    # opens Streamlit at http://localhost:8501
 ```
 
-### YAML rubric format
+Requires Python 3.10+. No external services beyond the Anthropic API.
+
+## Usage
+
+**Run the sample agent** to generate real traces:
+
+```bash
+python -m agentjudge.samples.research_agent --task "What is the GDP of Germany in 2024?"
+```
+
+**Ingest a JSON trace** you already have:
+
+```bash
+agentjudge ingest path/to/trace.json
+```
+
+**Judge a run** against a rubric:
+
+```bash
+agentjudge judge <run-id> --rubric agentjudge/rubrics/default.yaml
+```
+
+**Open the dashboard** to explore runs, drill into step timelines, and compare two agent versions
+side-by-side. The Compare page shows per-criterion deltas so you can see exactly which steps
+regressed and read the judge's rationale for each score.
+
+**Gate on regression in CI:**
+
+```bash
+agentjudge check --baseline v1 --candidate v2 --min-score 0.8
+# exits 1 if the candidate's normalized weighted score falls below 0.8
+```
+
+A ready-made GitHub Actions workflow is in `docs/ci-example.yml`.
+
+**Write a rubric** — a minimal two-criterion YAML:
 
 ```yaml
 name: my_rubric
-scale: "1-5"      # or "pass_fail"
+scale: "1-5"
 criteria:
   - name: correctness
-    weight: 0.4
-    description: "Is the final answer factually correct and complete?"
-    prompt: null  # optional judge-prompt override
-  - name: efficiency
     weight: 0.6
+    description: "Is the final answer factually correct and complete?"
+  - name: efficiency
+    weight: 0.4
     description: "Did the agent avoid unnecessary steps?"
-    prompt: null
 ```
 
-Weights must sum to 1.0. Scale must be `"1-5"` or `"pass_fail"`.
-
-### JSON trace format
-
-```json
-{
-  "agent_version": "v1",
-  "task": "What is 2+2?",
-  "steps": [
-    {"idx": 0, "type": "llm_call", "input": {"prompt": "..."}, "output": {"text": "..."}, "tool_name": null},
-    {"idx": 1, "type": "final",    "input": {},                 "output": {"answer": "4"}, "tool_name": null}
-  ]
-}
-```
-
-The API listens on `http://localhost:8000` by default. Set `AGENTJUDGE_DB` to override the SQLite path (default: `./agentjudge.db`).
+Weights must sum to 1.0. The Rubric Editor page in the dashboard validates this before any API call
+is made. Set `prompt:` on a criterion to override the default judge prompt for that criterion.
 
 ## Architecture
 
@@ -138,21 +95,41 @@ flowchart LR
     D --> H[CLI: agentjudge check\nCI regression gate]
 ```
 
-## Quickstart
+See [docs/architecture.md](docs/architecture.md) for a deeper walkthrough of each component and the
+end-to-end data flow.
 
-```bash
-pip install -e ".[dev]"
-make test
+## Project structure
+
+```
+agentjudge/          core package
+  api.py             FastAPI ingestion endpoints
+  cli.py             Typer CLI (ingest, judge, check, runs, dashboard)
+  judge.py           LLM-as-judge runner (Claude, structured output)
+  rubric.py          YAML rubric loader and validator
+  trace.py           @trace decorator for live agent instrumentation
+  models.py          SQLModel data model (Run, Step, Rubric, Score)
+  dashboard/         Streamlit app (runs list, step timeline, compare view)
+  rubrics/           Bundled default rubric YAML
+  samples/           Sample ReAct agent and demo runner
+docs/                Architecture doc, CI workflow template, roadmap
+tests/               Pytest suite (unit + integration)
 ```
 
-## Milestone roadmap
+## Roadmap
 
-| Milestone | Description |
-|-----------|-------------|
-| M1 ✓ | Scaffold + README: repo skeleton, pyproject.toml, Makefile, pre-commit |
-| M2 ✓ | Data model + ingestion API: SQLModel schemas, FastAPI endpoints, CLI ingest |
-| M3 ✓ | `@trace` decorator + sample ReAct agent seeding demo traces |
-| M4 ✓ | Rubric DSL + judge runner: YAML rubric loader, Claude-as-judge with tool-use structured output, `agentjudge judge` CLI |
-| M5 ✓ | Streamlit dashboard: runs list with filters, step timeline, tool-call expanders, score cards with rationale, weighted overall score, rubric editor with validation |
-| M6 ✓ | Version compare dashboard + CI regression gate: Compare page, `agentjudge check`, `docs/ci-example.yml` |
-| M7 ✓ | End-to-end demo: `record_demo.sh`, `run_demo.py`, placeholder screenshot/GIF, smoke tests |
+- [ ] OpenTelemetry ingest: `AgentJudgeSpanProcessor` to accept any OTel-instrumented agent without code changes
+- [ ] PostgreSQL backend: swap `DATABASE_URL` env var; all query logic is already dialect-agnostic
+- [ ] Async judge runner: parallel criterion scoring with `asyncio.gather`, ~4x wall-clock reduction for a four-criterion rubric
+- [ ] Multi-judge ensembles: N judge calls per criterion aggregated by majority vote; `judge_model` column already in the schema
+- [ ] Web UI beyond Streamlit: lightweight React or HTMX frontend backed by the existing FastAPI layer
+
+## License
+
+MIT — see LICENSE.
+
+---
+
+Built autonomously by [autodev](https://github.com/RitikPatill/autodev),
+a multi-agent orchestrator I designed. Each commit in this repo was
+authored by me; the implementation work was performed by Sonnet under
+the orchestrator's control. Read the orchestrator's README to see how.
